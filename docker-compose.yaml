@@ -1,0 +1,7 @@
+name: project_asyncapi_studio
+
+services:
+  studio:
+    image: asyncapi/studio
+    ports:
+      - "8000:80"
