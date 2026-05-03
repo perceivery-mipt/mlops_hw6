@@ -1,0 +1,257 @@
+asyncapi: '3.0.0'
+
+info:
+  title: Face Blur Video Processing API
+  version: '1.0.0'
+  description: |
+    Спецификация AsyncAPI для событийно-ориентированного ML-конвейера,
+    который обрабатывает кадры видео и применяет mosaic-эффект к найденным лицам.
+
+    Конвейер основан на предыдущем домашнем задании, где каждый кадр
+    обрабатывался последовательно:
+
+    1. gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    2. faces = face_cascade.detectMultiScale(gray, 1.1, 4)
+    3. mosaiced_face = apply_mosaic_effect(face_roi, pixel_size=100)
+    4. frame[y:y+h, x:x+w] = mosaiced_face
+
+    В данной спецификации тот же конвейер представлен как цепочка
+    из трех асинхронных событий.
+
+defaultContentType: application/json
+
+servers:
+  redis:
+    host: localhost:6379
+    protocol: redis
+    description: Локальный Redis-брокер для обмена асинхронными событиями.
+
+channels:
+  frame.grayscale.created:
+    address: frame.grayscale.created
+    description: |
+      Событие создается после преобразования исходного кадра видео
+      в grayscale-изображение.
+
+      Соответствует операции из предыдущего ДЗ:
+      gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    messages:
+      grayscaleCreated:
+        $ref: '#/components/messages/GrayscaleCreated'
+
+  frame.faces.detected:
+    address: frame.faces.detected
+    description: |
+      Событие создается после детекции лиц на grayscale-кадре.
+
+      Соответствует операции из предыдущего ДЗ:
+      faces = face_cascade.detectMultiScale(gray, 1.1, 4)
+    messages:
+      facesDetected:
+        $ref: '#/components/messages/FacesDetected'
+
+  frame.mosaic.applied:
+    address: frame.mosaic.applied
+    description: |
+      Событие создается после применения mosaic-эффекта
+      ко всем найденным областям лиц.
+
+      Соответствует операциям из предыдущего ДЗ:
+      mosaiced_face = apply_mosaic_effect(face_roi, pixel_size=100)
+      frame[y:y+h, x:x+w] = mosaiced_face
+    messages:
+      mosaicApplied:
+        $ref: '#/components/messages/MosaicApplied'
+
+operations:
+  convertFrameToGrayscale:
+    action: send
+    channel:
+      $ref: '#/channels/frame.grayscale.created'
+    summary: Публикация события после преобразования кадра в grayscale.
+    description: |
+      Сервис предварительной обработки считывает исходный кадр видео
+      и преобразует его из BGR-формата в grayscale с помощью OpenCV.
+
+  detectFacesOnGrayscaleFrame:
+    action: receive
+    channel:
+      $ref: '#/channels/frame.grayscale.created'
+    summary: Получение grayscale-кадра и запуск детекции лиц.
+    description: |
+      Сервис детекции получает событие с grayscale-кадром
+      и применяет Haar cascade detector для поиска лиц.
+
+  publishDetectedFaces:
+    action: send
+    channel:
+      $ref: '#/channels/frame.faces.detected'
+    summary: Публикация события после детекции лиц.
+    description: |
+      После детекции лиц сервис публикует идентификатор кадра
+      и координаты всех найденных лиц.
+
+  applyMosaicToDetectedFaces:
+    action: receive
+    channel:
+      $ref: '#/channels/frame.faces.detected'
+    summary: Получение координат лиц и применение mosaic-эффекта.
+    description: |
+      Сервис mosaic-обработки получает координаты найденных лиц
+      и применяет mosaic-эффект к каждой области лица.
+
+  publishMosaicResult:
+    action: send
+    channel:
+      $ref: '#/channels/frame.mosaic.applied'
+    summary: Публикация события после применения mosaic-эффекта.
+    description: |
+      Сервис публикует результат после того, как все найденные области лиц
+      были заменены mosaic-областями.
+
+components:
+  messages:
+    GrayscaleCreated:
+      name: GrayscaleCreated
+      title: Grayscale frame created
+      summary: Исходный кадр был преобразован в grayscale.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/GrayscaleCreatedPayload'
+
+    FacesDetected:
+      name: FacesDetected
+      title: Faces detected
+      summary: На grayscale-кадре были найдены координаты лиц.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/FacesDetectedPayload'
+
+    MosaicApplied:
+      name: MosaicApplied
+      title: Mosaic effect applied
+      summary: Mosaic-эффект был применен к найденным лицам.
+      contentType: application/json
+      payload:
+        $ref: '#/components/schemas/MosaicAppliedPayload'
+
+  schemas:
+    GrayscaleCreatedPayload:
+      type: object
+      required:
+        - video_id
+        - frame_id
+        - frame_width
+        - frame_height
+        - grayscale_frame_ref
+      properties:
+        video_id:
+          type: string
+          description: Идентификатор обрабатываемого видео.
+          example: HW5_Woman_Happy
+        frame_id:
+          type: integer
+          description: Порядковый номер кадра в видео.
+          example: 125
+        frame_width:
+          type: integer
+          description: Ширина исходного кадра в пикселях.
+          example: 1280
+        frame_height:
+          type: integer
+          description: Высота исходного кадра в пикселях.
+          example: 720
+        grayscale_frame_ref:
+          type: string
+          description: Ссылка на grayscale-кадр во временном хранилище.
+          example: frames/HW5_Woman_Happy/125_gray.npy
+
+    FacesDetectedPayload:
+      type: object
+      required:
+        - video_id
+        - frame_id
+        - grayscale_frame_ref
+        - faces
+        - pixel_size
+      properties:
+        video_id:
+          type: string
+          description: Идентификатор обрабатываемого видео.
+          example: HW5_Woman_Happy
+        frame_id:
+          type: integer
+          description: Порядковый номер кадра в видео.
+          example: 125
+        grayscale_frame_ref:
+          type: string
+          description: Ссылка на grayscale-кадр, на котором выполнялась детекция.
+          example: frames/HW5_Woman_Happy/125_gray.npy
+        faces:
+          type: array
+          description: Список найденных лиц в формате bounding boxes.
+          items:
+            $ref: '#/components/schemas/FaceBoundingBox'
+        pixel_size:
+          type: integer
+          description: Размер пикселя для mosaic-эффекта, соответствующий параметру pixel_size в apply_mosaic_effect.
+          example: 100
+
+    MosaicAppliedPayload:
+      type: object
+      required:
+        - video_id
+        - frame_id
+        - output_frame_ref
+        - faces_processed
+        - status
+      properties:
+        video_id:
+          type: string
+          description: Идентификатор обрабатываемого видео.
+          example: HW5_Woman_Happy
+        frame_id:
+          type: integer
+          description: Порядковый номер кадра в видео.
+          example: 125
+        output_frame_ref:
+          type: string
+          description: Ссылка на обработанный кадр после применения mosaic.
+          example: frames/HW5_Woman_Happy/125_mosaic.npy
+        faces_processed:
+          type: integer
+          description: Количество областей лиц, к которым был применен mosaic.
+          example: 1
+        status:
+          type: string
+          description: Статус обработки кадра.
+          enum:
+            - success
+            - no_faces_found
+            - failed
+          example: success
+
+    FaceBoundingBox:
+      type: object
+      required:
+        - x
+        - y
+        - width
+        - height
+      properties:
+        x:
+          type: integer
+          description: X-координата левого верхнего угла области лица.
+          example: 430
+        y:
+          type: integer
+          description: Y-координата левого верхнего угла области лица.
+          example: 180
+        width:
+          type: integer
+          description: Ширина найденной области лица.
+          example: 120
+        height:
+          type: integer
+          description: Высота найденной области лица.
+          example: 120
