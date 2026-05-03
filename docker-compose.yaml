@@ -1,7 +1,12 @@
-name: project_asyncapi_studio
+name: ml_inference_architecture_hw
 
 services:
   studio:
     image: asyncapi/studio
     ports:
       - "8000:80"
+
+  redis:
+    image: redis:7
+    ports:
+      - "6379:6379"
